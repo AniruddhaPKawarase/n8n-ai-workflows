@@ -1,0 +1,174 @@
+{
+  "name": "Infrastructure Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://your-api.example.com/health",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "check-api",
+      "name": "Check API Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, -100],
+      "notes": "Placeholder: Replace with your actual API endpoint",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://your-app.example.com",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "check-web",
+      "name": "Check Web App",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, 100],
+      "notes": "Placeholder: Replace with your actual web app URL",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.all();\n\nconst BASELINE = {\n  maxResponseTimeMs: 2000,\n  expectedStatusCode: 200\n};\n\nconst checks = results.map((item, index) => {\n  const statusCode = item.json.statusCode || 0;\n  const responseTime = item.json.headers?.['x-response-time'] || 0;\n  const isUp = statusCode >= 200 && statusCode < 400;\n  const isSlow = responseTime > BASELINE.maxResponseTimeMs;\n\n  return {\n    endpoint: index === 0 ? 'API Health' : 'Web App',\n    statusCode,\n    responseTime,\n    isUp,\n    isSlow,\n    degraded: !isUp || isSlow\n  };\n});\n\nconst anyDegraded = checks.some(c => c.degraded);\n\nreturn [{\n  json: {\n    checks,\n    anyDegraded,\n    checkedAt: new Date().toISOString(),\n    summary: anyDegraded\n      ? 'DEGRADATION DETECTED: ' + checks.filter(c => c.degraded).map(c => c.endpoint).join(', ')\n      : 'All systems operational'\n  }\n}];"
+      },
+      "id": "compare-baseline",
+      "name": "Compare to Baseline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "degradation-check",
+              "leftValue": "={{ $json.anyDegraded }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "degradation-check",
+      "name": "Degradation Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [750, 0]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "prompt": "You are an SRE assistant. Analyze this infrastructure health check result and provide:\n1. Root cause hypothesis\n2. Severity (P1-P4)\n3. Recommended immediate action\n4. Escalation recommendation\n\nHealth check data:\n{{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ai-error-analysis",
+      "name": "AI Error Analysis",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [1000, -100],
+      "notes": "Placeholder: Configure with OpenAI API key or switch to Ollama node for local inference"
+    },
+    {
+      "parameters": {
+        "channel": "#infra-alerts",
+        "text": "=:rotating_light: *Infrastructure Alert*\n\n{{ $json.summary }}\n\n*AI Analysis:*\n{{ $json.text || 'Analysis pending...' }}\n\n*Time:* {{ $json.checkedAt || new Date().toISOString() }}",
+        "otherOptions": {}
+      },
+      "id": "slack-alert",
+      "name": "Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1250, -100],
+      "notes": "Placeholder: Connect your Slack credentials"
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          { "node": "Check API Health", "type": "main", "index": 0 },
+          { "node": "Check Web App", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Check API Health": {
+      "main": [
+        [{ "node": "Compare to Baseline", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Web App": {
+      "main": [
+        [{ "node": "Compare to Baseline", "type": "main", "index": 0 }]
+      ]
+    },
+    "Compare to Baseline": {
+      "main": [
+        [{ "node": "Degradation Detected?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Degradation Detected?": {
+      "main": [
+        [{ "node": "AI Error Analysis", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "AI Error Analysis": {
+      "main": [
+        [{ "node": "Slack Alert", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    { "name": "infrastructure" },
+    { "name": "monitoring" },
+    { "name": "ai" }
+  ]
+}
