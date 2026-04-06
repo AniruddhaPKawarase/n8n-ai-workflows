@@ -1,0 +1,180 @@
+{
+  "name": "Content Trend Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Monday 8AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://hacker-news.firebaseio.com/v0/topstories.json",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "hackernews-fetch",
+      "name": "Fetch HackerNews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, -150]
+    },
+    {
+      "parameters": {
+        "url": "https://export.arxiv.org/api/query?search_query=cat:cs.AI&max_results=20",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "arxiv-fetch",
+      "name": "Fetch ArXiv AI Papers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, 0],
+      "notes": "Placeholder: Parse XML response in Code node"
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/search/repositories?q=stars:>100+created:>2026-03-30&sort=stars&order=desc&per_page=20",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "github-trending",
+      "name": "Fetch GitHub Trending",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, 150]
+    },
+    {
+      "parameters": {
+        "jsCode": "const hackernews = $input.first().json;\nconst arxiv = $input.all()[1]?.json || {};\nconst github = $input.all()[2]?.json || {};\n\nconst merged = {\n  sources: {\n    hackernews: Array.isArray(hackernews) ? hackernews.slice(0, 20) : [],\n    arxiv: arxiv,\n    github: github.items || []\n  },\n  fetchedAt: new Date().toISOString(),\n  totalItems: 0\n};\n\nmerged.totalItems = merged.sources.hackernews.length + merged.sources.github.length;\n\nreturn [{ json: merged }];"
+      },
+      "id": "merge-results",
+      "name": "Merge Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 0]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "prompt": "You are a content strategist. Given these trending topics from HackerNews, ArXiv, and GitHub, rank the top 10 by relevance to a technical audience interested in AI, DevOps, and software engineering. Return JSON with: title, source, relevance_score (1-10), one_line_summary.\n\nTopics:\n{{ $json.sources }}",
+        "options": {}
+      },
+      "id": "ai-topic-ranker",
+      "name": "AI Topic Ranker",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [750, 0],
+      "notes": "Placeholder: Configure with OpenAI API key or switch to Ollama node for local inference"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Weekly Trends"
+        },
+        "options": {}
+      },
+      "id": "google-sheets-write",
+      "name": "Write to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1000, -100],
+      "notes": "Placeholder: Connect your Google Sheets credentials"
+    },
+    {
+      "parameters": {
+        "channel": "#content-pipeline",
+        "text": "Weekly content trends are ready! Check the Google Sheet for this week's ranked topics.",
+        "otherOptions": {}
+      },
+      "id": "slack-notify",
+      "name": "Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1000, 100],
+      "notes": "Placeholder: Connect your Slack credentials"
+    }
+  ],
+  "connections": {
+    "Weekly Monday 8AM": {
+      "main": [
+        [
+          { "node": "Fetch HackerNews", "type": "main", "index": 0 },
+          { "node": "Fetch ArXiv AI Papers", "type": "main", "index": 0 },
+          { "node": "Fetch GitHub Trending", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Fetch HackerNews": {
+      "main": [
+        [{ "node": "Merge Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch ArXiv AI Papers": {
+      "main": [
+        [{ "node": "Merge Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch GitHub Trending": {
+      "main": [
+        [{ "node": "Merge Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Merge Results": {
+      "main": [
+        [{ "node": "AI Topic Ranker", "type": "main", "index": 0 }]
+      ]
+    },
+    "AI Topic Ranker": {
+      "main": [
+        [
+          { "node": "Write to Google Sheets", "type": "main", "index": 0 },
+          { "node": "Slack Notification", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    { "name": "content" },
+    { "name": "ai" },
+    { "name": "weekly" }
+  ]
+}
